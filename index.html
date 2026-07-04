@@ -1,0 +1,945 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Raspberry Pi GPIO Lab v3 — editable 3D circuit simulator</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161c24; --panel-edge:#232c38;
+    --ink:#e8edf4; --ink-dim:#8b97a8;
+    --pi-red:#c51a4a; --pi-red-soft:#e64c78;
+    --run-green:#3ddc97; --err:#ff6b6b;
+    --code-bg:#10151c; --hl:#26313f;
+    --mono:'JetBrains Mono','SFMono-Regular',Consolas,monospace;
+    --disp:'Chakra Petch','Segoe UI',system-ui,sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font-family:var(--disp)}
+  #scene{position:fixed;inset:0;cursor:grab}
+  #scene.dragging{cursor:grabbing}
+  #scene.moving{cursor:move}
+
+  header{position:fixed;top:0;left:0;right:0;z-index:10;pointer-events:none;
+    display:flex;align-items:center;gap:12px;padding:13px 18px}
+  .berry{width:34px;height:34px;border-radius:10px;background:var(--pi-red);
+    display:grid;place-items:center;font-weight:700;font-size:15px;color:#fff;
+    box-shadow:0 4px 18px rgba(197,26,74,.45)}
+  header h1{font-size:15px;font-weight:600;letter-spacing:.04em}
+  header h1 span{color:var(--ink-dim);font-weight:400}
+
+  /* ---------- code panel ---------- */
+  #panel{position:fixed;top:60px;left:14px;z-index:10;width:352px;max-width:calc(100vw - 28px);
+    background:var(--panel);border:1px solid var(--panel-edge);border-radius:14px;
+    box-shadow:0 12px 40px rgba(0,0,0,.5);overflow:hidden;transition:transform .3s ease}
+  #panel.hidden{transform:translateX(-390px)}
+  .panel-head{padding:9px 10px 8px;border-bottom:1px solid var(--panel-edge)}
+  .head-row1{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .head-row1 .fname{font-family:var(--mono);font-size:12px;color:var(--ink-dim);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .head-row2{display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap}
+  .btn{font-family:var(--disp);font-size:12px;font-weight:600;letter-spacing:.02em;
+    border:none;border-radius:8px;padding:6px 11px;cursor:pointer;transition:filter .15s}
+  .btn:hover{filter:brightness(1.18)}
+  .btn:focus-visible{outline:2px solid var(--run-green);outline-offset:2px}
+  .btn.ghost{background:#232c38;color:var(--ink-dim)}
+  #runBtn{background:var(--run-green);color:#062b1c;font-size:13px;font-weight:700;
+    padding:8px 20px;border-radius:9px;flex-shrink:0;min-width:96px}
+  #runBtn.running{background:var(--pi-red);color:#fff}
+  #speed{background:#232c38;color:var(--ink-dim);border:none;border-radius:8px;
+    font-family:var(--disp);font-size:12px;padding:6px 6px;cursor:pointer}
+
+  #editor{display:block;width:100%;height:42vh;resize:none;border:none;outline:none;
+    background:var(--code-bg);color:#c9d4e3;font-family:var(--mono);font-size:11.5px;
+    line-height:1.7;padding:10px 14px;tab-size:4;caret-color:var(--run-green)}
+  #codeView{display:none;font-family:var(--mono);font-size:11.5px;line-height:1.7;
+    background:var(--code-bg);padding:10px 0;height:42vh;overflow:auto;counter-reset:ln}
+  #codeView .ln{display:block;padding:0 14px 0 40px;position:relative;white-space:pre;
+    color:#c9d4e3;transition:background .12s;min-height:1.7em}
+  #codeView .ln::before{counter-increment:ln;content:counter(ln);
+    position:absolute;left:12px;color:#3d4a5c;font-size:10px;top:2px}
+  #codeView .ln.active{background:var(--hl);box-shadow:inset 3px 0 0 var(--run-green)}
+  #codeView .ln.error{background:rgba(255,107,107,.14);box-shadow:inset 3px 0 0 var(--err)}
+  .kw{color:#ff7ab3}.fn{color:#7cc7ff}.st{color:#a5e78a}.cm{color:#5b6a7d;font-style:italic}.nm{color:#ffc66d}
+
+  .panel-foot{padding:8px 12px;font-size:11.5px;color:var(--ink-dim);
+    border-top:1px solid var(--panel-edge);min-height:34px;font-family:var(--mono)}
+  .panel-foot b{color:var(--run-green);font-weight:600}
+  .panel-foot .err{color:var(--err)}
+  #console{max-height:64px;overflow:auto;font-family:var(--mono);font-size:11px;
+    color:#9fd8bf;padding:0 12px 8px;display:none;border-top:1px dashed var(--panel-edge)}
+  #console div::before{content:'» ';color:#3d4a5c}
+
+  #togglePanel{position:fixed;top:60px;left:14px;z-index:9;display:none;
+    background:var(--run-green);border:none;color:#062b1c;font-weight:700;
+    border-radius:10px;padding:9px 14px;cursor:pointer;font-size:13px;font-family:var(--disp)}
+
+  /* ---------- camera controls ---------- */
+  #camCtl{position:fixed;right:14px;top:50%;transform:translateY(-50%);z-index:10;
+    display:flex;flex-direction:column;gap:8px}
+  #camCtl button{width:40px;height:40px;border-radius:11px;border:1px solid var(--panel-edge);
+    background:rgba(22,28,36,.92);color:var(--ink);font-size:18px;cursor:pointer;
+    backdrop-filter:blur(6px);transition:filter .15s;font-family:var(--disp)}
+  #camCtl button:hover{filter:brightness(1.3)}
+  #camCtl button:focus-visible{outline:2px solid var(--run-green)}
+
+  /* ---------- wiring legend ---------- */
+  #legend{position:fixed;right:14px;bottom:14px;z-index:10;width:262px;max-width:calc(100vw - 28px);
+    background:rgba(22,28,36,.92);border:1px solid var(--panel-edge);border-radius:14px;
+    backdrop-filter:blur(6px);overflow:hidden}
+  #legend h2{font-size:12px;font-weight:600;letter-spacing:.05em;color:var(--ink-dim);
+    padding:9px 12px;border-bottom:1px solid var(--panel-edge);cursor:pointer;user-select:none}
+  #legend h2::after{content:'▾';float:right}
+  #legend.closed h2::after{content:'▸'}
+  #legend.closed .rows{display:none}
+  #legend .rows{padding:8px 12px 10px;font-family:var(--mono);font-size:10.5px;line-height:2}
+  #legend .sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+  #legend .gnd{color:var(--ink-dim)}
+
+  #hint{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:10;
+    font-size:12px;color:var(--ink-dim);background:rgba(22,28,36,.85);
+    border:1px solid var(--panel-edge);padding:8px 16px;border-radius:100px;
+    backdrop-filter:blur(6px);text-align:center;pointer-events:none;transition:opacity .6s;
+    max-width:calc(100vw - 28px)}
+  #hint b{color:var(--pi-red-soft)}
+  #tooltip{position:fixed;z-index:20;pointer-events:none;display:none;
+    background:#1c232d;border:1px solid var(--panel-edge);border-radius:8px;
+    padding:6px 10px;font-size:11.5px;font-family:var(--mono);
+    box-shadow:0 6px 20px rgba(0,0,0,.5)}
+  #tooltip .pin{color:var(--run-green)}
+
+  #help{position:fixed;inset:0;z-index:30;background:rgba(8,11,15,.7);display:none;
+    align-items:center;justify-content:center;padding:20px}
+  #help.open{display:flex}
+  #help .card{background:var(--panel);border:1px solid var(--panel-edge);border-radius:14px;
+    max-width:440px;width:100%;padding:18px 20px;font-size:12.5px;line-height:1.7}
+  #help h3{font-size:14px;margin-bottom:8px}
+  #help code{font-family:var(--mono);background:#10151c;padding:1px 6px;border-radius:5px;font-size:11px;color:#7cc7ff}
+  #help .card .btn{margin-top:12px}
+
+  @media (max-width:640px){
+    #panel{width:calc(100vw - 28px)}
+    #editor,#codeView{height:28vh;font-size:10.5px}
+    #legend{bottom:64px;width:212px}
+    #camCtl{right:10px}
+  }
+  @media (prefers-reduced-motion:reduce){#panel{transition:none}}
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<canvas id="scene"></canvas>
+
+<header>
+  <div class="berry">π</div>
+  <h1>Raspberry Pi GPIO Lab <span>· v3 — edit · run · rearrange</span></h1>
+</header>
+
+<button id="togglePanel">‹ Kod / Code</button>
+
+<div id="panel">
+  <div class="panel-head">
+    <div class="head-row1">
+      <span class="fname">traffic_light.py</span>
+      <button class="btn" id="runBtn">▶ Run</button>
+    </div>
+    <div class="head-row2">
+      <button class="btn ghost" id="helpBtn" title="Supported Python">? Bantuan</button>
+      <select id="speed" title="Simulation speed">
+        <option value="1">1×</option><option value="2">2×</option><option value="4">4×</option>
+      </select>
+      <button class="btn ghost" id="resetBtn">↺ Reset kod</button>
+      <button class="btn ghost" id="hideBtn">Hide</button>
+    </div>
+  </div>
+  <textarea id="editor" spellcheck="false" aria-label="Python code editor"></textarea>
+  <div id="codeView"></div>
+  <div id="console"></div>
+  <div class="panel-foot" id="status">Edit the Python, then <b>▶ Run</b>. Cuba ubah <b>sleep()</b> atau <b>range()</b>!</div>
+</div>
+
+<div id="camCtl" aria-label="Camera controls">
+  <button id="zoomIn" title="Zoom in">＋</button>
+  <button id="zoomOut" title="Zoom out">－</button>
+  <button id="homeBtn" title="Reset view &amp; board layout">⌂</button>
+</div>
+
+<div id="legend">
+  <h2 id="legendToggle">WIRING · pin map</h2>
+  <div class="rows">
+    <div><span class="sw" style="background:#ff4444"></span>GPIO17 → 330Ω → Red LED → GND</div>
+    <div><span class="sw" style="background:#ffcc33"></span>GPIO27 → 330Ω → Yellow LED → GND</div>
+    <div><span class="sw" style="background:#33dd66"></span>GPIO22 → 330Ω → Green LED → GND</div>
+    <div><span class="sw" style="background:#66aaff"></span>GPIO2 → Button → GND <span class="gnd">(pull-up)</span></div>
+    <div><span class="sw" style="background:#ff9944"></span>GPIO24 → Buzzer(+) · (−) → GND</div>
+    <div class="gnd"><span class="sw" style="background:#333a44"></span>Pin 6 GND → blue rail (common return)</div>
+  </div>
+</div>
+
+<div id="hint"><b>Seret papan</b> untuk alih posisi · seret ruang kosong = pusing · scroll/pinch = zoom · Shift+seret / 2 jari = pan</div>
+<div id="tooltip"></div>
+
+<div id="help" role="dialog" aria-label="Supported Python">
+  <div class="card">
+    <h3>Supported Python (gpiozero subset)</h3>
+    <div>
+      <code>x = LED(pin)</code> · <code>x = Button(pin)</code> · <code>x = Buzzer(pin)</code><br>
+      <code>x.on()</code> <code>x.off()</code> <code>x.toggle()</code> · <code>buzzer.beep()</code><br>
+      <code>button.wait_for_press()</code> · <code>sleep(seconds)</code> · <code>print("...")</code><br>
+      <code>while True:</code> · <code>for i in range(n):</code> · <code>pass</code> · <code># comments</code><br><br>
+      Pin numbers are checked against the real wiring — <code>LED(5)</code> raises an
+      error because nothing is connected to GPIO5. Baca panel WIRING dulu,
+      kemudian tulis kod yang sepadan dengan litar. 😉<br><br>
+      <b>3D controls:</b> drag a board to move it (wayar ikut sekali!), drag empty
+      space to orbit, Shift+drag or two fingers to pan, scroll/pinch or ＋/− to zoom,
+      ⌂ to reset everything.
+    </div>
+    <button class="btn ghost" id="helpClose">Close</button>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/* =====================================================================
+   SCENE / CAMERA
+   ===================================================================== */
+const canvas=document.getElementById('scene');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x0d1117);
+scene.fog=new THREE.Fog(0x0d1117,34,78);
+
+const camera=new THREE.PerspectiveCamera(42,2,0.1,200);
+const HOME={theta:-0.5,phi:0.98,radius:22,target:new THREE.Vector3(-0.6,0,0.4)};
+const orbit={theta:HOME.theta,phi:HOME.phi,radius:HOME.radius,target:HOME.target.clone()};
+function updateCamera(){
+  orbit.phi=Math.max(0.22,Math.min(1.48,orbit.phi));
+  orbit.radius=Math.max(7,Math.min(48,orbit.radius));
+  camera.position.set(
+    orbit.target.x+orbit.radius*Math.sin(orbit.phi)*Math.sin(orbit.theta),
+    orbit.target.y+orbit.radius*Math.cos(orbit.phi),
+    orbit.target.z+orbit.radius*Math.sin(orbit.phi)*Math.cos(orbit.theta)
+  );
+  camera.lookAt(orbit.target);
+}
+
+/* lights */
+scene.add(new THREE.AmbientLight(0x8899bb,0.55));
+const key=new THREE.DirectionalLight(0xffffff,0.85);
+key.position.set(8,14,6);key.castShadow=true;
+key.shadow.mapSize.set(2048,2048);
+key.shadow.camera.left=-18;key.shadow.camera.right=18;
+key.shadow.camera.top=18;key.shadow.camera.bottom=-18;
+scene.add(key);
+const rim=new THREE.DirectionalLight(0x4466ff,0.35);
+rim.position.set(-8,6,-8);scene.add(rim);
+
+/* desk */
+const deskTex=(()=>{const c=document.createElement('canvas');c.width=c.height=512;
+  const g=c.getContext('2d');g.fillStyle='#141a22';g.fillRect(0,0,512,512);
+  g.strokeStyle='rgba(90,110,140,.10)';g.lineWidth=1;
+  for(let i=0;i<=16;i++){g.beginPath();g.moveTo(i*32,0);g.lineTo(i*32,512);g.stroke();
+    g.beginPath();g.moveTo(0,i*32);g.lineTo(512,i*32);g.stroke();}
+  const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(6,6);return t;})();
+const desk=new THREE.Mesh(new THREE.PlaneGeometry(140,140),
+  new THREE.MeshStandardMaterial({map:deskTex,roughness:.95}));
+desk.rotation.x=-Math.PI/2;desk.position.y=-0.1;desk.receiveShadow=true;
+scene.add(desk);
+
+/* =====================================================================
+   RASPBERRY PI (draggable group)
+   ===================================================================== */
+const PI_HOME=new THREE.Vector3(-6.0,0.2,0.2);
+const pi=new THREE.Group();
+const boardMeshes=[];   /* meshes that start a board-drag */
+
+const pcbMat=new THREE.MeshStandardMaterial({color:0x1a7a3c,roughness:.55,metalness:.1});
+const board=new THREE.Mesh(new THREE.BoxGeometry(8.5,0.16,5.6),pcbMat);
+board.castShadow=board.receiveShadow=true;
+board.userData.board=pi;
+pi.add(board);boardMeshes.push(board);
+
+const labelTex=(()=>{const c=document.createElement('canvas');c.width=512;c.height=340;
+  const g=c.getContext('2d');g.fillStyle='#1a7a3c';g.fillRect(0,0,512,340);
+  g.fillStyle='#eafff1';g.font='bold 30px sans-serif';g.fillText('Raspberry Pi 4',150,300);
+  g.font='16px sans-serif';g.fillStyle='rgba(234,255,241,.75)';g.fillText('Model B  ·  GPIO Lab',150,324);
+  return new THREE.CanvasTexture(c);})();
+const silk=new THREE.Mesh(new THREE.PlaneGeometry(8.5,5.6),
+  new THREE.MeshBasicMaterial({map:labelTex,transparent:true,opacity:.95}));
+silk.rotation.x=-Math.PI/2;silk.position.y=0.085;
+silk.userData.board=pi;
+pi.add(silk);boardMeshes.push(silk);
+
+const soc=new THREE.Mesh(new THREE.BoxGeometry(1.5,0.14,1.5),
+  new THREE.MeshStandardMaterial({color:0x22262c,roughness:.35,metalness:.5}));
+soc.position.set(-0.6,0.15,0.4);soc.castShadow=true;soc.userData.board=pi;
+pi.add(soc);boardMeshes.push(soc);
+const ram=new THREE.Mesh(new THREE.BoxGeometry(1.3,0.1,1.0),
+  new THREE.MeshStandardMaterial({color:0x14161a,roughness:.4}));
+ram.position.set(1.2,0.13,0.4);ram.userData.board=pi;pi.add(ram);boardMeshes.push(ram);
+
+const silverMat=new THREE.MeshStandardMaterial({color:0xb9c2cc,roughness:.3,metalness:.85});
+[[3.9,-1.7],[3.9,-0.35]].forEach(([x,z])=>{
+  const u=new THREE.Mesh(new THREE.BoxGeometry(1.4,0.75,1.1),silverMat);
+  u.position.set(x,0.45,z);u.castShadow=true;u.userData.board=pi;
+  pi.add(u);boardMeshes.push(u);});
+const eth=new THREE.Mesh(new THREE.BoxGeometry(1.5,0.85,1.2),silverMat);
+eth.position.set(3.9,0.5,1.4);eth.castShadow=true;eth.userData.board=pi;
+pi.add(eth);boardMeshes.push(eth);
+[[-2.6,2.55],[-1.2,2.55],[0.0,2.55]].forEach(([x,z],i)=>{
+  const p=new THREE.Mesh(new THREE.BoxGeometry(i?0.75:0.6,0.3,0.5),silverMat);
+  p.position.set(x,0.25,z);p.userData.board=pi;pi.add(p);boardMeshes.push(p);});
+
+/* 40-pin GPIO header on the edge facing the breadboard */
+const gpio=new THREE.Group();
+const headerBase=new THREE.Mesh(new THREE.BoxGeometry(5.2,0.25,0.55),
+  new THREE.MeshStandardMaterial({color:0x111318,roughness:.6}));
+headerBase.position.y=0.2;headerBase.userData.board=pi;
+gpio.add(headerBase);boardMeshes.push(headerBase);
+const pinMat=new THREE.MeshStandardMaterial({color:0xd8b34a,roughness:.25,metalness:.9});
+const pinGeo=new THREE.BoxGeometry(0.09,0.5,0.09);
+const gpioPinPos={};
+const pinNameByPhys={3:'GPIO2',11:'GPIO17',13:'GPIO27',15:'GPIO22',18:'GPIO24',6:'GND6',9:'GND9',14:'GND14'};
+for(let col=0;col<20;col++){
+  for(let row=0;row<2;row++){
+    const pin=new THREE.Mesh(pinGeo,pinMat);
+    pin.position.set(-2.47+col*0.26,0.45,row?0.13:-0.13);
+    gpio.add(pin);
+    const phys=col*2+(row?1:2);
+    const nm=pinNameByPhys[phys];
+    if(nm)gpioPinPos[nm]=pin.position.clone();
+  }
+}
+gpio.position.set(-0.6,0.08,-2.45);
+pi.add(gpio);
+
+/* DuPont connector housings — children of gpio so they travel with the Pi */
+function duPont(name){
+  const c=new THREE.Mesh(new THREE.BoxGeometry(0.16,0.42,0.16),
+    new THREE.MeshStandardMaterial({color:0x1b1e24,roughness:.5}));
+  c.position.copy(gpioPinPos[name]);c.position.y+=0.38;c.castShadow=true;
+  gpio.add(c);
+}
+['GPIO2','GPIO17','GPIO27','GPIO22','GPIO24','GND6'].forEach(duPont);
+
+pi.position.copy(PI_HOME);
+pi.rotation.y=-Math.PI/2;
+scene.add(pi);
+
+function gpioWorld(name){
+  const local=gpioPinPos[name]||gpioPinPos['GND6'];
+  return gpio.localToWorld(local.clone().add(new THREE.Vector3(0,0.55,0)));
+}
+
+/* =====================================================================
+   BREADBOARD (draggable group — components are children)
+   ===================================================================== */
+const BB_HOME=new THREE.Vector3(2.6,0.35,0.3);
+const bb=new THREE.Group();
+const bbTex=(()=>{const c=document.createElement('canvas');c.width=560;c.height=340;
+  const g=c.getContext('2d');
+  g.fillStyle='#e9ecef';g.fillRect(0,0,560,340);
+  g.fillStyle='#d3d8dd';g.fillRect(0,162,560,16);
+  g.fillStyle='#31363c';
+  for(let x=0;x<30;x++)for(let y=0;y<10;y++){
+    const yy=y<5?44+y*23:186+(y-5)*23;
+    g.beginPath();g.arc(30+x*17,yy,3.2,0,7);g.fill();}
+  g.fillStyle='#c0392b';g.fillRect(18,10,524,3);
+  g.fillStyle='#2266cc';g.fillRect(18,327,524,3);
+  g.fillStyle='#31363c';
+  for(let x=0;x<28;x++){g.beginPath();g.arc(38+x*18,22,2.8,0,7);g.fill();
+    g.beginPath();g.arc(38+x*18,318,2.8,0,7);g.fill();}
+  return new THREE.CanvasTexture(c);})();
+const bbBody=new THREE.Mesh(new THREE.BoxGeometry(9.2,0.7,5.4),
+  new THREE.MeshStandardMaterial({color:0xffffff,roughness:.8}));
+bbBody.castShadow=bbBody.receiveShadow=true;bbBody.userData.board=bb;
+bb.add(bbBody);boardMeshes.push(bbBody);
+const bbTop=new THREE.Mesh(new THREE.PlaneGeometry(9.2,5.4),
+  new THREE.MeshBasicMaterial({map:bbTex}));
+bbTop.rotation.x=-Math.PI/2;bbTop.position.y=0.36;bbTop.userData.board=bb;
+bb.add(bbTop);boardMeshes.push(bbTop);
+bb.position.copy(BB_HOME);
+scene.add(bb);
+const BB_Y=0.36, GND_RAIL_Z=2.32;
+function bbWorld(x,z){return bb.localToWorld(new THREE.Vector3(x,BB_Y,z));}
+
+/* =====================================================================
+   COMPONENTS — all parented to the breadboard (they move with it)
+   ===================================================================== */
+const interactive=[];const components={};
+
+function makeLED(name,colorHex,x,z,pinLabel){
+  const grp=new THREE.Group();
+  const offColor=new THREE.Color(colorHex).multiplyScalar(0.35);
+  const bodyMat=new THREE.MeshPhysicalMaterial({color:offColor,roughness:.15,transmission:.5,thickness:.4,emissive:0x000000,emissiveIntensity:1});
+  const dome=new THREE.Mesh(new THREE.SphereGeometry(0.28,20,16,0,Math.PI*2,0,Math.PI/2),bodyMat);
+  dome.position.y=0.55;
+  const barrel=new THREE.Mesh(new THREE.CylinderGeometry(0.28,0.3,0.55,20),bodyMat);
+  barrel.position.y=0.28;
+  grp.add(dome,barrel);
+  const legMat=new THREE.MeshStandardMaterial({color:0xb9c2cc,metalness:.9,roughness:.3});
+  [-0.1,0.1].forEach(dx=>{
+    const leg=new THREE.Mesh(new THREE.CylinderGeometry(0.025,0.025,0.4),legMat);
+    leg.position.set(dx,-0.1,0);grp.add(leg);});
+  const glow=new THREE.PointLight(colorHex,0,4.5,2);
+  glow.position.y=0.7;grp.add(glow);
+  grp.position.set(x,BB_Y,z);
+  grp.traverse(o=>{if(o.isMesh)o.castShadow=true;});
+  bb.add(grp);
+  dome.userData={name,pin:pinLabel,kind:'led'};barrel.userData=dome.userData;
+  interactive.push(dome,barrel);
+  components[name]={grp,on:false,
+    set(v){this.on=v;
+      bodyMat.emissive.setHex(v?colorHex:0x000000);
+      bodyMat.emissiveIntensity=v?1.6:0;
+      bodyMat.color.set(v?colorHex:offColor);
+      glow.intensity=v?1.6:0;
+      if(v){pulseWire('w_'+name);pulseWire('j_'+name);pulseWire('w_gnd');}
+    },
+    toggle(){this.set(!this.on);}};
+}
+
+function makeResistor(x,zFrom,zTo){
+  const grp=new THREE.Group();
+  const len=Math.abs(zTo-zFrom);
+  const body=new THREE.Mesh(new THREE.CylinderGeometry(0.1,0.1,len*0.55,12),
+    new THREE.MeshStandardMaterial({color:0xdac48f,roughness:.6}));
+  body.rotation.x=Math.PI/2;grp.add(body);
+  [[-0.13,0xe67e22],[-0.02,0xe67e22],[0.09,0x8a4b1f],[0.2,0xd4af37]].forEach(([dz,c])=>{
+    const band=new THREE.Mesh(new THREE.CylinderGeometry(0.105,0.105,0.05,12),
+      new THREE.MeshStandardMaterial({color:c}));
+    band.rotation.x=Math.PI/2;band.position.z=dz;grp.add(band);});
+  const legMat=new THREE.MeshStandardMaterial({color:0xb9c2cc,metalness:.9,roughness:.3});
+  [-len*0.5,len*0.5].forEach(dz=>{
+    const tail=new THREE.Mesh(new THREE.CylinderGeometry(0.02,0.02,len*0.24),legMat);
+    tail.rotation.x=Math.PI/2;tail.position.z=dz*0.72;grp.add(tail);});
+  grp.position.set(x,BB_Y+0.14,(zFrom+zTo)/2);
+  grp.traverse(o=>{if(o.isMesh)o.castShadow=true;});
+  bb.add(grp);
+  grp.children[0].userData={name:'resistor',pin:'330 Ω series',kind:'resistor'};
+  interactive.push(grp.children[0]);
+}
+
+function makeButton(x,z){
+  const grp=new THREE.Group();
+  const base=new THREE.Mesh(new THREE.BoxGeometry(0.7,0.3,0.7),
+    new THREE.MeshStandardMaterial({color:0x22262c,roughness:.5}));
+  base.position.y=0.15;
+  const cap=new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.22,0.22,20),
+    new THREE.MeshStandardMaterial({color:0xc51a4a,roughness:.35}));
+  cap.position.y=0.42;
+  grp.add(base,cap);
+  grp.position.set(x,BB_Y,z);
+  grp.traverse(o=>{if(o.isMesh)o.castShadow=true;});
+  bb.add(grp);
+  cap.userData={name:'button',pin:'GPIO2 ↔ GND',kind:'button'};base.userData=cap.userData;
+  interactive.push(cap,base);
+  components.button={grp,cap,pressed:false,_waiters:[],
+    press(){
+      if(this.pressed)return;
+      this.pressed=true;cap.position.y=0.34;beep(880,0.05,0.05);
+      setTimeout(()=>{cap.position.y=0.42;this.pressed=false;},180);
+      this._waiters.splice(0).forEach(fn=>fn());
+      pulseWire('w_button');pulseWire('j_button');
+    },
+    waitForPress(){return new Promise(res=>this._waiters.push(res));}};
+}
+
+function makeBuzzer(x,z){
+  const grp=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.CylinderGeometry(0.45,0.45,0.45,24),
+    new THREE.MeshStandardMaterial({color:0x14161a,roughness:.4}));
+  body.position.y=0.25;
+  const hole=new THREE.Mesh(new THREE.CylinderGeometry(0.08,0.08,0.05,12),
+    new THREE.MeshStandardMaterial({color:0x000000}));
+  hole.position.y=0.48;
+  const plusTex=(()=>{const c=document.createElement('canvas');c.width=c.height=64;
+    const g=c.getContext('2d');g.fillStyle='#e8edf4';g.font='bold 40px sans-serif';
+    g.fillText('+',20,44);return new THREE.CanvasTexture(c);})();
+  const plus=new THREE.Mesh(new THREE.PlaneGeometry(0.25,0.25),
+    new THREE.MeshBasicMaterial({map:plusTex,transparent:true}));
+  plus.rotation.x=-Math.PI/2;plus.position.set(0.24,0.485,0.15);
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.5,0.02,8,32),
+    new THREE.MeshBasicMaterial({color:0x3ddc97,transparent:true,opacity:0}));
+  ring.rotation.x=-Math.PI/2;ring.position.y=0.5;
+  grp.add(body,hole,plus,ring);
+  grp.position.set(x,BB_Y,z);
+  grp.traverse(o=>{if(o.isMesh&&o!==ring)o.castShadow=true;});
+  bb.add(grp);
+  body.userData={name:'buzzer',pin:'GPIO24 (+) · GND (−)',kind:'buzzer'};
+  interactive.push(body);
+  components.buzzer={grp,ring,ringT:1,
+    beepOnce(){this.ringT=0;beep(1320,0.18,0.08);pulseWire('w_buzzer');pulseWire('j_buzzer');pulseWire('w_gnd');}};
+}
+
+const LEDX={red:-3.3,yellow:-2.0,green:-0.7};
+makeLED('red',0xff2b3f,LEDX.red,-0.85,'GPIO17');
+makeLED('yellow',0xffc21a,LEDX.yellow,-0.85,'GPIO27');
+makeLED('green',0x2bff6a,LEDX.green,-0.85,'GPIO22');
+makeResistor(LEDX.red,-2.05,-1.15);
+makeResistor(LEDX.yellow,-2.05,-1.15);
+makeResistor(LEDX.green,-2.05,-1.15);
+makeButton(1.3,-0.85);
+makeBuzzer(3.1,-0.85);
+
+/* =====================================================================
+   WIRES — endpoints are functions, geometry rebuilds when boards move
+   ===================================================================== */
+const wireDefs=[];const wires={};
+function defWire(id,fromFn,toFn,colorHex,{arc=1.6,radius=0.055}={}){
+  const mat=new THREE.MeshStandardMaterial({color:colorHex,roughness:.5,emissive:colorHex,emissiveIntensity:0});
+  wires[id]={mat,pulse:0,mesh:null};
+  wireDefs.push({id,fromFn,toFn,arc,radius});
+}
+function rebuildWires(){
+  scene.updateMatrixWorld(true);
+  for(const d of wireDefs){
+    const w=wires[d.id];
+    const from=d.fromFn(),to=d.toFn();
+    const mid1=from.clone().lerp(to,0.3);mid1.y+=d.arc;
+    const mid2=from.clone().lerp(to,0.7);mid2.y+=d.arc*0.82;
+    const geo=new THREE.TubeGeometry(new THREE.CatmullRomCurve3([from,mid1,mid2,to]),36,d.radius,8,false);
+    if(w.mesh){w.mesh.geometry.dispose();w.mesh.geometry=geo;}
+    else{w.mesh=new THREE.Mesh(geo,w.mat);w.mesh.castShadow=true;scene.add(w.mesh);}
+  }
+}
+function pulseWire(id){if(wires[id])wires[id].pulse=1;}
+
+/* supply wires: GPIO → breadboard entry row */
+defWire('w_red',   ()=>gpioWorld('GPIO17'),()=>bbWorld(LEDX.red,-2.05),0xff4444);
+defWire('w_yellow',()=>gpioWorld('GPIO27'),()=>bbWorld(LEDX.yellow,-2.05),0xffcc33);
+defWire('w_green', ()=>gpioWorld('GPIO22'),()=>bbWorld(LEDX.green,-2.05),0x33dd66);
+defWire('w_button',()=>gpioWorld('GPIO2'), ()=>bbWorld(1.3,-2.05),0x66aaff);
+defWire('w_buzzer',()=>gpioWorld('GPIO24'),()=>bbWorld(3.1,-2.05),0xff9944);
+/* main ground: Pi pin 6 → blue rail */
+defWire('w_gnd',()=>gpioWorld('GND6'),()=>bbWorld(-4.25,GND_RAIL_Z),0x333a44,{arc:1.9,radius:0.06});
+/* return jumpers: device second leg → GND rail */
+defWire('j_red',   ()=>bbWorld(LEDX.red+0.22,-0.6),   ()=>bbWorld(LEDX.red+0.22,GND_RAIL_Z),   0x333a44,{arc:0.55,radius:0.04});
+defWire('j_yellow',()=>bbWorld(LEDX.yellow+0.22,-0.6),()=>bbWorld(LEDX.yellow+0.22,GND_RAIL_Z),0x333a44,{arc:0.55,radius:0.04});
+defWire('j_green', ()=>bbWorld(LEDX.green+0.22,-0.6), ()=>bbWorld(LEDX.green+0.22,GND_RAIL_Z), 0x333a44,{arc:0.55,radius:0.04});
+defWire('j_button',()=>bbWorld(1.6,-0.6),             ()=>bbWorld(1.6,GND_RAIL_Z),             0x333a44,{arc:0.55,radius:0.04});
+defWire('j_buzzer',()=>bbWorld(3.45,-0.6),            ()=>bbWorld(3.45,GND_RAIL_Z),            0x333a44,{arc:0.55,radius:0.04});
+rebuildWires();
+
+/* =====================================================================
+   INPUT — component click / board drag / orbit / pan / zoom
+   ===================================================================== */
+const ray=new THREE.Raycaster(),mouse=new THREE.Vector2();
+const tooltip=document.getElementById('tooltip');
+const dragPlane=new THREE.Plane(new THREE.Vector3(0,1,0),0);
+const planeHit=new THREE.Vector3();
+
+function setMouse(e){
+  const r=canvas.getBoundingClientRect();
+  mouse.x=((e.clientX-r.left)/r.width)*2-1;
+  mouse.y=-((e.clientY-r.top)/r.height)*2+1;
+  ray.setFromCamera(mouse,camera);
+}
+function castComponents(e){setMouse(e);const h=ray.intersectObjects(interactive);return h.length?h[0].object:null;}
+function castBoards(e){setMouse(e);const h=ray.intersectObjects(boardMeshes);return h.length?h[0].object.userData.board:null;}
+function castPlane(e){setMouse(e);return ray.ray.intersectPlane(dragPlane,planeHit)?planeHit.clone():null;}
+
+let mode=null;           /* 'orbit' | 'pan' | 'board' */
+let boardDrag=null;      /* {grp, offset} */
+let px=0,py=0,moved=0,downComp=null;
+
+canvas.addEventListener('pointerdown',e=>{
+  canvas.setPointerCapture(e.pointerId);
+  px=e.clientX;py=e.clientY;moved=0;
+  downComp=castComponents(e);
+  if(downComp){mode='orbit';canvas.classList.add('dragging');return;}
+  if(e.shiftKey||e.button===2){mode='pan';canvas.classList.add('dragging');return;}
+  const b=castBoards(e);
+  if(b){
+    const p=castPlane(e);
+    if(p){mode='board';boardDrag={grp:b,offset:b.position.clone().sub(p)};canvas.classList.add('moving');return;}
+  }
+  mode='orbit';canvas.classList.add('dragging');
+});
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+canvas.addEventListener('pointermove',e=>{
+  const dx=e.clientX-px,dy=e.clientY-py;
+  if(mode){moved+=Math.abs(dx)+Math.abs(dy);}
+  if(mode==='orbit'&&(e.buttons||e.pointerType==='touch')){
+    orbit.theta-=dx*0.0055;orbit.phi-=dy*0.0055;updateCamera();
+  }else if(mode==='pan'){
+    const scale=orbit.radius*0.0016;
+    const fwd=new THREE.Vector3();camera.getWorldDirection(fwd);fwd.y=0;fwd.normalize();
+    const right=new THREE.Vector3().crossVectors(fwd,new THREE.Vector3(0,1,0)).negate();
+    orbit.target.addScaledVector(right,dx*scale);
+    orbit.target.addScaledVector(fwd,dy*scale);
+    updateCamera();
+  }else if(mode==='board'&&boardDrag){
+    const p=castPlane(e);
+    if(p){
+      boardDrag.grp.position.x=p.x+boardDrag.offset.x;
+      boardDrag.grp.position.z=p.z+boardDrag.offset.z;
+      rebuildWires();
+    }
+  }
+  px=e.clientX;py=e.clientY;
+  if(mode!=='board')hover(e);else tooltip.style.display='none';
+});
+canvas.addEventListener('pointerup',e=>{
+  canvas.classList.remove('dragging','moving');
+  if(moved<6&&downComp)clickComponent(downComp);
+  mode=null;boardDrag=null;downComp=null;
+});
+canvas.addEventListener('wheel',e=>{e.preventDefault();orbit.radius*=(1+Math.sign(e.deltaY)*0.08);updateCamera();},{passive:false});
+
+/* touch: two-finger pinch = zoom, two-finger drag = pan */
+let touchState=null;
+canvas.addEventListener('touchstart',e=>{
+  if(e.touches.length===2){
+    mode=null;boardDrag=null;   /* cancel single-finger modes */
+    touchState={
+      dist:Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY),
+      cx:(e.touches[0].clientX+e.touches[1].clientX)/2,
+      cy:(e.touches[0].clientY+e.touches[1].clientY)/2
+    };
+  }
+},{passive:true});
+canvas.addEventListener('touchmove',e=>{
+  if(e.touches.length===2&&touchState){
+    const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
+    const cx=(e.touches[0].clientX+e.touches[1].clientX)/2;
+    const cy=(e.touches[0].clientY+e.touches[1].clientY)/2;
+    orbit.radius*=touchState.dist/d;
+    const scale=orbit.radius*0.0016;
+    const fwd=new THREE.Vector3();camera.getWorldDirection(fwd);fwd.y=0;fwd.normalize();
+    const right=new THREE.Vector3().crossVectors(fwd,new THREE.Vector3(0,1,0)).negate();
+    orbit.target.addScaledVector(right,(cx-touchState.cx)*scale);
+    orbit.target.addScaledVector(fwd,(cy-touchState.cy)*scale);
+    updateCamera();
+    touchState={dist:d,cx,cy};
+  }
+},{passive:true});
+canvas.addEventListener('touchend',()=>{touchState=null;});
+
+/* camera buttons */
+document.getElementById('zoomIn').addEventListener('click',()=>{orbit.radius*=0.85;updateCamera();});
+document.getElementById('zoomOut').addEventListener('click',()=>{orbit.radius*=1.18;updateCamera();});
+document.getElementById('homeBtn').addEventListener('click',()=>{
+  orbit.theta=HOME.theta;orbit.phi=HOME.phi;orbit.radius=HOME.radius;orbit.target.copy(HOME.target);
+  pi.position.copy(PI_HOME);bb.position.copy(BB_HOME);
+  rebuildWires();updateCamera();
+  setStatus('View &amp; layout reset ⌂');
+});
+
+function hover(e){
+  if(mode==='board'){tooltip.style.display='none';return;}
+  const o=castComponents(e);
+  if(o){
+    const d=o.userData;
+    const nice={red:'Red LED',yellow:'Yellow LED',green:'Green LED',button:'Push button',buzzer:'Active buzzer',resistor:'Resistor'}[d.name]||d.name;
+    tooltip.innerHTML=`${nice} · <span class="pin">${d.pin}</span>`;
+    tooltip.style.display='block';
+    tooltip.style.left=(e.clientX+14)+'px';
+    tooltip.style.top=(e.clientY+14)+'px';
+    canvas.style.cursor='pointer';
+  }else{
+    tooltip.style.display='none';
+    canvas.style.cursor='';
+  }
+}
+function clickComponent(o){
+  const d=o.userData;
+  if(d.kind==='button'){components.button.press();if(!running)setStatus('Button clicked — tekan <b>▶ Run</b> supaya <b>wait_for_press()</b> boleh tangkap.');}
+  else if(d.kind==='led'){components[d.name].toggle();}
+  else if(d.kind==='buzzer'){components.buzzer.beepOnce();}
+}
+
+/* =====================================================================
+   AUDIO
+   ===================================================================== */
+let actx=null;
+function beep(freq,dur,vol){
+  try{
+    actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+    const o=actx.createOscillator(),g=actx.createGain();
+    o.type='square';o.frequency.value=freq;
+    g.gain.setValueAtTime(vol,actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001,actx.currentTime+dur);
+    o.connect(g).connect(actx.destination);
+    o.start();o.stop(actx.currentTime+dur);
+  }catch(e){}
+}
+
+/* =====================================================================
+   MINI PYTHON (gpiozero subset)
+   ===================================================================== */
+const DEFAULT_CODE=`from gpiozero import LED, Button, Buzzer
+from time import sleep
+
+red    = LED(17)
+yellow = LED(27)
+green  = LED(22)
+button = Button(2)
+buzzer = Buzzer(24)
+
+print("Sedia! Tekan butang merah...")
+
+while True:
+    button.wait_for_press()
+    buzzer.beep()
+    red.on()
+    sleep(2)
+    yellow.on()
+    sleep(1)
+    red.off()
+    yellow.off()
+    green.on()
+    sleep(3)
+    for i in range(3):
+        green.toggle()
+        sleep(0.25)
+        green.toggle()
+        sleep(0.25)
+    green.off()
+    yellow.on()
+    sleep(1)
+    yellow.off()
+    print("Kitaran selesai!")
+`;
+
+const HARDWARE={
+  17:{kind:'led',comp:'red',label:'red LED'},
+  27:{kind:'led',comp:'yellow',label:'yellow LED'},
+  22:{kind:'led',comp:'green',label:'green LED'},
+  2 :{kind:'button',comp:'button',label:'push button'},
+  24:{kind:'buzzer',comp:'buzzer',label:'buzzer'},
+};
+function PyError(line,msg){return {py:true,line,msg};}
+
+function parseProgram(src){
+  const raw=src.split('\n');
+  const stmts=[];
+  raw.forEach((line,i)=>{
+    let code=line;
+    const hash=code.indexOf('#');
+    if(hash>=0)code=code.slice(0,hash);
+    if(!code.trim())return;
+    const indent=code.match(/^[ \t]*/)[0].replace(/\t/g,'    ').length;
+    stmts.push({line:i,indent,src:code.trim()});
+  });
+  function parseStmt(st){
+    const s=st.src,L=st.line;let m;
+    if(/^(from|import)\b/.test(s))return{type:'nop',line:L};
+    if(/^while\s+True\s*:$/.test(s))return{type:'while',line:L,block:true};
+    if(m=s.match(/^for\s+\w+\s+in\s+range\(\s*(\d+)\s*\)\s*:$/))return{type:'for',n:+m[1],line:L,block:true};
+    if(m=s.match(/^(\w+)\s*=\s*(LED|Button|Buzzer)\(\s*(\d+)\s*\)$/))return{type:'assign',name:m[1],cls:m[2],pin:+m[3],line:L};
+    if(m=s.match(/^sleep\(\s*([\d.]+)\s*\)$/))return{type:'sleep',t:parseFloat(m[1]),line:L};
+    if(m=s.match(/^print\(\s*(['"])(.*)\1\s*\)$/))return{type:'print',text:m[2],line:L};
+    if(/^print\(\s*\)$/.test(s))return{type:'print',text:'',line:L};
+    if(m=s.match(/^(\w+)\.(\w+)\(\s*([^)]*)\s*\)$/))return{type:'call',obj:m[1],method:m[2],args:m[3],line:L};
+    if(/^pass$/.test(s))return{type:'pass',line:L};
+    if(/^(if|elif|else|def|class)\b/.test(s))throw PyError(L,`'${s.split(/[\s(:]/)[0]}' is not supported here — see ? Bantuan for the supported subset`);
+    throw PyError(L,`SyntaxError: cannot understand '${s.length>34?s.slice(0,34)+'…':s}'`);
+  }
+  function build(pos,indent){
+    const body=[];
+    while(pos<stmts.length&&stmts[pos].indent>=indent){
+      if(stmts[pos].indent>indent)throw PyError(stmts[pos].line,'IndentationError: unexpected indent');
+      const st=stmts[pos];
+      const node=parseStmt(st);
+      pos++;
+      if(node.block){
+        if(pos>=stmts.length||stmts[pos].indent<=indent)throw PyError(st.line,'expected an indented block after this line');
+        const r=build(pos,stmts[pos].indent);
+        node.body=r[0];pos=r[1];
+      }
+      body.push(node);
+    }
+    return[body,pos];
+  }
+  if(!stmts.length)throw PyError(0,'the program is empty');
+  return build(0,stmts[0].indent)[0];
+}
+
+let running=false,abort=false,speed=1;
+const jsSleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function tick(ms){
+  if(abort)throw 'stopped';
+  await jsSleep(Math.max(30,ms/speed));
+  if(abort)throw 'stopped';
+}
+function bindDevice(node,env){
+  const hw=HARDWARE[node.pin];
+  if(!hw)throw PyError(node.line,`GPIO${node.pin}: nothing is connected to this pin — check the WIRING panel (bottom right)`);
+  const want=node.cls.toLowerCase();
+  if(hw.kind!==want)throw PyError(node.line,`GPIO${node.pin} is wired to the ${hw.label}, not a ${node.cls} — check the WIRING panel`);
+  env[node.name]={kind:hw.kind,comp:hw.comp,label:hw.label};
+}
+async function doCall(node,env){
+  const dev=env[node.obj];
+  if(!dev)throw PyError(node.line,`NameError: '${node.obj}' is not defined — create it with LED()/Button()/Buzzer() first`);
+  const m=node.method;
+  if(dev.kind==='led'){
+    const led=components[dev.comp];
+    if(m==='on')led.set(true);
+    else if(m==='off')led.set(false);
+    else if(m==='toggle')led.toggle();
+    else if(m==='blink')throw PyError(node.line,`blink() is not simulated — tulis blink sendiri guna for-loop dan toggle() 😉`);
+    else throw PyError(node.line,`AttributeError: LED has no method '${m}()'`);
+    await tick(140);
+  }else if(dev.kind==='buzzer'){
+    if(m==='beep'||m==='on')components.buzzer.beepOnce();
+    else if(m==='off'){}
+    else throw PyError(node.line,`AttributeError: Buzzer has no method '${m}()'`);
+    await tick(200);
+  }else if(dev.kind==='button'){
+    if(m==='wait_for_press'){
+      setStatus('Menunggu di <b>wait_for_press()</b> — klik butang merah pada breadboard 👆');
+      let watchdog;
+      try{
+        await Promise.race([
+          components.button.waitForPress(),
+          new Promise((_,rej)=>{watchdog=setInterval(()=>{if(abort)rej('stopped');},100);})
+        ]);
+      }finally{clearInterval(watchdog);}
+      if(abort)throw 'stopped';
+      setStatus('Butang ditekan pada <b>GPIO2</b> — sambung…');
+      await tick(150);
+    }else throw PyError(node.line,`AttributeError: Button has no method '${m}()' (try wait_for_press)`);
+  }
+}
+async function execBlock(body,env){
+  for(const node of body){
+    if(abort)throw 'stopped';
+    hl(node.line);
+    switch(node.type){
+      case 'nop':await tick(110);break;
+      case 'pass':await tick(80);break;
+      case 'assign':bindDevice(node,env);await tick(140);break;
+      case 'sleep':await tick(node.t*1000);break;
+      case 'print':consoleOut(node.text);await tick(150);break;
+      case 'call':await doCall(node,env);break;
+      case 'for':for(let i=0;i<node.n;i++){if(abort)throw 'stopped';await execBlock(node.body,env);}break;
+      case 'while':while(!abort){await execBlock(node.body,env);await tick(40);}break;
+    }
+  }
+}
+
+/* =====================================================================
+   EDITOR ⇄ RUNNER UI
+   ===================================================================== */
+const editor=document.getElementById('editor');
+const codeView=document.getElementById('codeView');
+const statusEl=document.getElementById('status');
+const consoleEl=document.getElementById('console');
+const runBtn=document.getElementById('runBtn');
+editor.value=DEFAULT_CODE;
+
+editor.addEventListener('keydown',e=>{
+  if(e.key==='Tab'){
+    e.preventDefault();
+    editor.setRangeText('    ',editor.selectionStart,editor.selectionEnd,'end');
+  }
+});
+function setStatus(html,isErr){statusEl.innerHTML=isErr?`<span class="err">${html}</span>`:html;}
+function consoleOut(t){
+  consoleEl.style.display='block';
+  const d=document.createElement('div');d.textContent=t;
+  consoleEl.appendChild(d);consoleEl.scrollTop=consoleEl.scrollHeight;
+}
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function colorize(line){
+  let h=esc(line);
+  h=h.replace(/(#.*)$/,'<span class="cm">$1</span>');
+  h=h.replace(/(&quot;.*?&quot;|&#39;.*?&#39;|"[^"]*"|'[^']*')/g,'<span class="st">$1</span>');
+  h=h.replace(/\b(from|import|while|for|in|True|False|pass|range)\b/g,'<span class="kw">$1</span>');
+  h=h.replace(/\b(LED|Button|Buzzer|sleep|print|on|off|toggle|beep|wait_for_press)\b(?=\()/g,'<span class="fn">$1</span>');
+  h=h.replace(/\b(\d+\.?\d*)\b/g,'<span class="nm">$1</span>');
+  return h;
+}
+let lnEls=[];
+function renderRunView(src){
+  codeView.innerHTML=src.split('\n').map((l,i)=>`<span class="ln" data-i="${i}">${colorize(l)||' '}</span>`).join('');
+  lnEls=[...codeView.querySelectorAll('.ln')];
+}
+function hl(i,err){
+  lnEls.forEach(e=>e.classList.remove('active','error'));
+  if(i>=0&&lnEls[i]){lnEls[i].classList.add(err?'error':'active');lnEls[i].scrollIntoView({block:'nearest'});}
+}
+function enterRunMode(){editor.style.display='none';codeView.style.display='block';}
+function enterEditMode(){codeView.style.display='none';editor.style.display='block';}
+
+async function startRun(){
+  consoleEl.innerHTML='';consoleEl.style.display='none';
+  const src=editor.value;
+  let program;
+  try{program=parseProgram(src);}
+  catch(e){
+    if(e.py){renderRunView(src);enterRunMode();hl(e.line,true);
+      setStatus(`Line ${e.line+1}: ${esc(e.msg)}`,true);
+      setTimeout(()=>{if(!running)enterEditMode();},2800);}
+    return;
+  }
+  renderRunView(src);enterRunMode();
+  running=true;abort=false;
+  runBtn.textContent='■ Stop';runBtn.classList.add('running');
+  setStatus('Running…');
+  try{await execBlock(program,{});setStatus('Program finished ✓ — edit dan run semula.');hl(-1);}
+  catch(e){
+    if(e&&e.py){hl(e.line,true);setStatus(`Line ${e.line+1}: ${esc(e.msg)}`,true);}
+    else{hl(-1);setStatus('Stopped. Edit the code and press <b>▶ Run</b>.');}
+  }
+  ['red','yellow','green'].forEach(k=>components[k].set(false));
+  running=false;abort=false;
+  runBtn.textContent='▶ Run';runBtn.classList.remove('running');
+  setTimeout(enterEditMode,900);
+}
+runBtn.addEventListener('click',()=>{if(running){abort=true;}else startRun();});
+document.getElementById('resetBtn').addEventListener('click',()=>{
+  if(running)abort=true;
+  editor.value=DEFAULT_CODE;enterEditMode();
+  setStatus('Kod di-reset kepada program traffic light asal.');
+});
+document.getElementById('speed').addEventListener('change',e=>speed=+e.target.value);
+
+const panel=document.getElementById('panel'),tBtn=document.getElementById('togglePanel');
+document.getElementById('hideBtn').addEventListener('click',()=>{panel.classList.add('hidden');tBtn.style.display='block';});
+tBtn.addEventListener('click',()=>{panel.classList.remove('hidden');tBtn.style.display='none';});
+document.getElementById('legendToggle').addEventListener('click',()=>document.getElementById('legend').classList.toggle('closed'));
+document.getElementById('helpBtn').addEventListener('click',()=>document.getElementById('help').classList.add('open'));
+document.getElementById('helpClose').addEventListener('click',()=>document.getElementById('help').classList.remove('open'));
+
+/* =====================================================================
+   RESIZE + LOOP
+   ===================================================================== */
+function resize(){
+  renderer.setSize(innerWidth,innerHeight,false);
+  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+}
+addEventListener('resize',resize);
+resize();updateCamera();
+
+const clock=new THREE.Clock();
+let hintFaded=false;
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=clock.getDelta(),t=clock.elapsedTime;
+  for(const id in wires){
+    const w=wires[id];
+    if(w.pulse>0){w.pulse=Math.max(0,w.pulse-dt*1.5);w.mat.emissiveIntensity=w.pulse*0.9;}
+  }
+  const bz=components.buzzer;
+  if(bz.ringT<1){
+    bz.ringT=Math.min(1,bz.ringT+dt*2.2);
+    const s=1+bz.ringT*1.6;
+    bz.ring.scale.set(s,s,s);
+    bz.ring.material.opacity=(1-bz.ringT)*0.9;
+  }
+  if(!hintFaded&&t>16){document.getElementById('hint').style.opacity='0';hintFaded=true;}
+  renderer.render(scene,camera);
+}
+animate();
+</script>
+</body>
+</html>
